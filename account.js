@@ -3,13 +3,14 @@ const el=id=>document.getElementById(id);
 let googleToken=null, accountBusy=false;
 const clearIssued=()=>{el("issued_key").value="";el("issued").hidden=true;};
 function clearAccount(){
- googleToken=null;clearIssued();el("account_controls").hidden=true;el("account_status").textContent="";
+ googleToken=null;clearIssued();clearAdmin();el("account_controls").hidden=true;el("account_status").textContent="";
 }
 async function accountRequest(action,data={}){
- if(!googleToken)throw Error("Sign in again.");
- const r=await fetch("/portal/account/"+action,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+googleToken},body:JSON.stringify(data),redirect:"error",cache:"no-store"});
+ const currentToken=googleToken;
+ if(!currentToken)throw Error("Sign in again.");
+ const r=await fetch("/portal/account/"+action,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+currentToken},body:JSON.stringify(data),redirect:"error",cache:"no-store"});
  if(!r.ok)throw Error(r.status===401?"Sign in again.":"Account request failed ("+r.status+").");
- return r.json();
+ const result=await r.json();if(googleToken!==currentToken)throw Error("Account changed.");return result;
 }
 async function refreshAccount(){
  const result=await accountRequest("credentials");
@@ -33,7 +34,7 @@ async function acceptGoogle(response){
  if(!response||typeof response.credential!=="string")return;
  googleToken=response.credential;
  el("account_controls").hidden=false;
- await action(refreshAccount);
+ await action(async()=>{await refreshAccount();await refreshAdmin();});
 }
 async function setupGoogle(){
  try{
@@ -60,4 +61,43 @@ el("copy_key").onclick=()=>action(async()=>{if(!el("issued_key").value)return;aw
 el("hide_key").onclick=clearIssued;
 el("signout").onclick=()=>{clearAccount();if(window.google)google.accounts.id.disableAutoSelect();};
 window.addEventListener("pagehide",clearAccount);
+
+
+let adminVerified=false,adminBusy=false,snapshot=null;
+function clearAdminKey(){el("admin_issued_key").value="";el("admin_issued").hidden=true;}
+function resetReview(){snapshot=null;el("review_version").value="";el("review_hash").value="";el("review_submit").disabled=true;}
+function clearAdmin(){adminVerified=false;el("admin_panel").hidden=true;clearAdminKey();resetReview();el("queue_output").textContent="";el("inspect_output").textContent="";el("admin_status").textContent="";el("review_id").value="";el("review_file").value="";el("review_offset").value="0";el("review_reason").value="";}
+async function refreshAdmin(){
+ try {const result=await accountRequest("admin-status");adminVerified=result.admin===true;el("admin_panel").hidden=!adminVerified;}
+ catch(e){clearAdmin();}
+}
+async function adminTask(callback){
+ if(!adminVerified||adminBusy)return;
+ adminBusy=true;
+ try{await callback();}catch(e){el("admin_status").textContent=e.message;}finally{adminBusy=false;}
+}
+el("review_queue").onclick=()=>adminTask(async()=>{const r=await accountRequest("admin-queue");el("queue_output").textContent=JSON.stringify(r.submissions,null,2);});
+for(const id of ["review_kind","review_id"]){el(id).addEventListener("change",resetReview);el(id).addEventListener("input",resetReview);}
+el("review_inspect").onclick=()=>adminTask(async()=>{
+ resetReview();const data={kind:el("review_kind").value,submission_id:el("review_id").value.trim()};
+ const file=el("review_file").value;if(file){data.file_path=file;data.offset=Number(el("review_offset").value);}
+ const r=await accountRequest("admin-inspect",data);el("inspect_output").textContent=JSON.stringify(r,null,2);
+ if(String(r.id)===data.submission_id&&r.version!==undefined&&/^[0-9a-f]{64}$/.test(r.sha256||"")){
+  snapshot={kind:data.kind,submission_id:data.submission_id,expected_version:String(r.version),expected_hash:r.sha256};
+  el("review_version").value=snapshot.expected_version;el("review_hash").value=snapshot.expected_hash;el("review_submit").disabled=false;
+ }
+});
+el("review_submit").onclick=()=>adminTask(async()=>{
+ if(!snapshot||snapshot.kind!==el("review_kind").value||snapshot.submission_id!==el("review_id").value.trim())throw Error("Inspect this exact submission first.");
+ const decision=el("review_decision").value,reason=el("review_reason").value.trim();if(!reason)throw Error("A reason is required.");
+ if(!confirm("Record "+decision+" for "+snapshot.kind+" "+snapshot.submission_id+" version "+snapshot.expected_version+"? Verify all relevant content before proceeding."))return;
+ const r=await accountRequest("admin-decision",{...snapshot,decision,reason,confirm:true});resetReview();el("admin_status").textContent=JSON.stringify(r);
+});
+async function adminKey(rotate){clearAdminKey();const r=await accountRequest(rotate?"admin-key-rotate":"admin-key-issue",{confirm:true});el("admin_issued_key").value=r.review_key;el("admin_issued").hidden=false;}
+el("admin_key_issue").onclick=()=>{if(confirm("Create a dedicated administrator review key?"))adminTask(()=>adminKey(false));};
+el("admin_key_rotate").onclick=()=>{if(confirm("Rotate review key? The old key will stop working."))adminTask(()=>adminKey(true));};
+el("admin_key_revoke").onclick=()=>{if(confirm("Revoke the administrator review key?"))adminTask(async()=>{await accountRequest("admin-key-revoke",{confirm:true});clearAdminKey();el("admin_status").textContent="Review key revoked.";});};
+el("admin_copy_key").onclick=()=>adminTask(async()=>{if(!el("admin_issued_key").value)return;await navigator.clipboard.writeText(el("admin_issued_key").value);clearAdminKey();el("admin_status").textContent="Copied. Keep the dedicated key private.";});
+el("admin_hide_key").onclick=clearAdminKey;
+
 setupGoogle();

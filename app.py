@@ -105,6 +105,7 @@ async def account(action:str,request:Request):
     rate_limit(token)
     data=await read_json(request,4096)
     if not isinstance(data,dict): raise HTTPException(400,"Invalid request")
+    if action.startswith("admin-"): return await admin_action(action,token,data)
     if action=="credentials" and not data:
         result=await account_upstream("GET","credentials",token)
         username=result.get("username")
@@ -123,3 +124,71 @@ async def account(action:str,request:Request):
         await account_upstream("DELETE","api-key",token,{"confirm":"true"})
         return {"api_key_active":False}
     raise HTTPException(400,"Invalid account request")
+
+# Dedicated management proxy. Authoritative admin authorization is checked by main.
+ADMIN_ID=re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+ADMIN_VERSION=re.compile(r"[A-Za-z0-9._-]{1,64}\Z")
+ADMIN_HASH=re.compile(r"[0-9a-f]{64}\Z")
+REVIEW_KEY=re.compile(r"sam_[A-Za-z0-9_-]{32,128}\Z")
+
+async def admin_upstream(method,endpoint,token,params=None,body=None):
+    secret=os.getenv("SKILLS_API_KEY","")
+    if len(secret)!=1024 or any(not 33<=ord(c)<=126 for c in secret):
+        raise HTTPException(503,"Gateway is not configured")
+    headers={"Authorization":"Bearer "+token,"X-SuperAgent-API-Key":secret}
+    try:
+        async with httpx.AsyncClient(follow_redirects=False,trust_env=False,timeout=30) as client:
+            response=await client.request(method,f"{BASE}/v1/admin/{endpoint}",params=params,json=body,headers=headers)
+        if response.status_code not in (200,201):
+            raise HTTPException(response.status_code if response.status_code in (400,401,403,404,409,422,429,503) else 502,"Management request not accepted")
+        if len(response.content)>512*1024: raise HTTPException(502,"Review data too large")
+        result=response.json()
+        if not isinstance(result,dict): raise ValueError()
+        return result
+    except HTTPException: raise
+    except Exception: raise HTTPException(502,"Management service unavailable")
+
+def admin_item(data):
+    kind=data.get("kind");sid=data.get("submission_id")
+    if kind not in ("skill","plugin") or not isinstance(sid,str) or not ADMIN_ID.fullmatch(sid): raise HTTPException(400,"Invalid item")
+    return kind,sid
+
+async def admin_action(action,token,data):
+    if action=="admin-status" and not data:
+        try: return {"admin":(await admin_upstream("GET","status",token)).get("admin") is True}
+        except HTTPException as e:
+            if e.status_code==403:return {"admin":False}
+            raise
+    if action=="admin-queue" and not data:
+        result=await admin_upstream("GET","queue",token)
+        if not isinstance(result.get("submissions"),list): raise HTTPException(502,"Unexpected review response")
+        return {"submissions":result["submissions"],"untrusted_content":True}
+    if action=="admin-inspect" and not set(data)-{"kind","submission_id","file_path","offset"}:
+        kind,sid=admin_item(data)
+        offset=data.get("offset",0); file_path=data.get("file_path")
+        if type(offset) is not int or not 0<=offset<=134217728:raise HTTPException(400,"Invalid offset")
+        params={"offset":offset} if offset else {}
+        if file_path is not None:
+            if kind!="skill" or not isinstance(file_path,str) or not 1<=len(file_path)<=512 or any(ord(c)<32 for c in file_path) or "\\" in file_path or ":" in file_path or any(v in ("",".","..") for v in file_path.split("/")):
+                raise HTTPException(400,"Invalid path")
+            params["file_path"]=file_path
+        elif offset:raise HTTPException(400,"A file path is required for offset")
+        result=await admin_upstream("GET",f"inspect/{kind}/{sid}",token,params=params)
+        return {**result,"untrusted_content":True}
+    if action=="admin-decision" and set(data)=={"kind","submission_id","decision","expected_version","expected_hash","reason","confirm"}:
+        kind,sid=admin_item(data);decision=data["decision"];version=data["expected_version"];digest=data["expected_hash"];reason=data["reason"]
+        if data["confirm"] is not True or decision not in ("approve","reject","block") or not isinstance(version,str) or not ADMIN_VERSION.fullmatch(version) or not isinstance(digest,str) or not ADMIN_HASH.fullmatch(digest) or not isinstance(reason,str) or not reason.strip() or len(reason)>500 or any(ord(c)<32 for c in reason):
+            raise HTTPException(400,"Invalid review decision")
+        body={"decision":decision,"expected_version":version,"expected_hash":digest,"reason":reason.strip(),"confirm":True}
+        result=await admin_upstream("POST",f"decision/{kind}/{sid}",token,body=body)
+        return {k:result[k] for k in ("visibility","id","cloud_access_blocked","offline_copies_not_revoked") if k in result}
+    if action in ("admin-key-issue","admin-key-rotate") and set(data)=={"confirm"} and data["confirm"] is True:
+        params={"confirm":"true","rotate":"true" if action=="admin-key-rotate" else "false"}
+        result=await admin_upstream("POST","mcp-key",token,params=params)
+        key=result.get("review_key")
+        if not isinstance(key,str) or not REVIEW_KEY.fullmatch(key):raise HTTPException(502,"Unexpected key response")
+        return {"review_key":key}
+    if action=="admin-key-revoke" and set(data)=={"confirm"} and data["confirm"] is True:
+        result=await admin_upstream("DELETE","mcp-key",token,params={"confirm":"true"})
+        return {"revoked":result.get("revoked") is True}
+    raise HTTPException(400,"Invalid management request")
