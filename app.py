@@ -129,7 +129,7 @@ async def account(action:str,request:Request):
 ADMIN_ID=re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 ADMIN_VERSION=re.compile(r"[A-Za-z0-9._-]{1,64}\Z")
 ADMIN_HASH=re.compile(r"[0-9a-f]{64}\Z")
-REVIEW_KEY=re.compile(r"sam_[A-Za-z0-9_-]{32,128}\Z")
+REVIEW_KEY=re.compile(r"sam_(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9._~+/-]{86})\Z")
 
 async def admin_upstream(method,endpoint,token,params=None,body=None):
     secret=os.getenv("SKILLS_API_KEY","")
