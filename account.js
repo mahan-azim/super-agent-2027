@@ -64,9 +64,8 @@ window.addEventListener("pagehide",clearAccount);
 
 
 let adminVerified=false,adminBusy=false,snapshot=null;
-function clearAdminKey(){el("admin_issued_key").value="";el("admin_issued").hidden=true;}
 function resetReview(){snapshot=null;el("review_version").value="";el("review_hash").value="";el("review_submit").disabled=true;}
-function clearAdmin(){adminVerified=false;el("admin_panel").hidden=true;clearAdminKey();resetReview();el("queue_output").textContent="";el("inspect_output").textContent="";el("admin_status").textContent="";el("review_id").value="";el("review_file").value="";el("review_offset").value="0";el("review_reason").value="";}
+function clearAdmin(){adminVerified=false;el("admin_panel").hidden=true;resetReview();el("queue_output").textContent="";el("inspect_output").textContent="";el("admin_status").textContent="";el("review_id").value="";el("review_file").value="";el("review_offset").value="0";el("review_reason").value="";}
 async function refreshAdmin(){
  try {const result=await accountRequest("admin-status");adminVerified=result.admin===true;el("admin_panel").hidden=!adminVerified;}
  catch(e){clearAdmin();}
@@ -93,11 +92,6 @@ el("review_submit").onclick=()=>adminTask(async()=>{
  if(!confirm("Record "+decision+" for "+snapshot.kind+" "+snapshot.submission_id+" version "+snapshot.expected_version+"? Verify all relevant content before proceeding."))return;
  const r=await accountRequest("admin-decision",{...snapshot,decision,reason,confirm:true});resetReview();el("admin_status").textContent=JSON.stringify(r);
 });
-async function adminKey(rotate){clearAdminKey();const r=await accountRequest(rotate?"admin-key-rotate":"admin-key-issue",{confirm:true});el("admin_issued_key").value=r.review_key;el("admin_issued").hidden=false;}
-el("admin_key_issue").onclick=()=>{if(confirm("Create a dedicated administrator review key?"))adminTask(()=>adminKey(false));};
-el("admin_key_rotate").onclick=()=>{if(confirm("Rotate review key? The old key will stop working."))adminTask(()=>adminKey(true));};
-el("admin_key_revoke").onclick=()=>{if(confirm("Revoke the administrator review key?"))adminTask(async()=>{await accountRequest("admin-key-revoke",{confirm:true});clearAdminKey();el("admin_status").textContent="Review key revoked.";});};
-el("admin_copy_key").onclick=()=>adminTask(async()=>{if(!el("admin_issued_key").value)return;await navigator.clipboard.writeText(el("admin_issued_key").value);clearAdminKey();el("admin_status").textContent="Copied. Keep the dedicated key private.";});
-el("admin_hide_key").onclick=clearAdminKey;
+
 
 setupGoogle();

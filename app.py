@@ -129,7 +129,6 @@ async def account(action:str,request:Request):
 ADMIN_ID=re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 ADMIN_VERSION=re.compile(r"[A-Za-z0-9._-]{1,64}\Z")
 ADMIN_HASH=re.compile(r"[0-9a-f]{64}\Z")
-REVIEW_KEY=re.compile(r"sam_(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9._~+/-]{86})\Z")
 
 async def admin_upstream(method,endpoint,token,params=None,body=None):
     secret=os.getenv("SKILLS_API_KEY","")
@@ -182,15 +181,6 @@ async def admin_action(action,token,data):
         body={"decision":decision,"expected_version":version,"expected_hash":digest,"reason":reason.strip(),"confirm":True}
         result=await admin_upstream("POST",f"decision/{kind}/{sid}",token,body=body)
         return {k:result[k] for k in ("visibility","id","cloud_access_blocked","offline_copies_not_revoked") if k in result}
-    if action in ("admin-key-issue","admin-key-rotate") and set(data)=={"confirm"} and data["confirm"] is True:
-        params={"confirm":"true","rotate":"true" if action=="admin-key-rotate" else "false"}
-        result=await admin_upstream("POST","mcp-key",token,params=params)
-        key=result.get("review_key")
-        if not isinstance(key,str) or not REVIEW_KEY.fullmatch(key):raise HTTPException(502,"Unexpected key response")
-        return {"review_key":key}
-    if action=="admin-key-revoke" and set(data)=={"confirm"} and data["confirm"] is True:
-        result=await admin_upstream("DELETE","mcp-key",token,params={"confirm":"true"})
-        return {"revoked":result.get("revoked") is True}
     raise HTTPException(400,"Invalid management request")
 
 # OAuth consent bridge: Google token is accepted only in the Authorization header.

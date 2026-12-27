@@ -34,14 +34,15 @@ class AdminPanelTests(unittest.TestCase):
             up.return_value={"id":"fixture","visibility":"public"}
             self.assertEqual(self.post("admin-decision",{**data,"confirm":True}).json()["visibility"],"public")
             up.assert_awaited_with("POST","decision/skill/fixture","admin.synthetic.signature",body={"decision":"approve","expected_version":"1","expected_hash":"a"*64,"reason":"Static review","confirm":True})
-    def test_admin_key(self):
+    def test_no_admin_key_issuance(self):
         with patch.dict(os.environ,self.env),patch.object(app,"admin_upstream",new_callable=AsyncMock) as up:
-            up.return_value={"review_key":"sam_"+"X"*43,"unexpected":"secret"}
-            r=self.post("admin-key-rotate",{"confirm":True})
-            self.assertEqual(r.json(),{"review_key":"sam_"+"X"*43})
-            self.assertEqual(r.headers["cache-control"],"no-store")
-            up.assert_awaited_with("POST","mcp-key","admin.synthetic.signature",params={"confirm":"true","rotate":"true"})
-            self.assertEqual(self.post("admin-key-issue").status_code,400)
-            up.return_value={"revoked":True}
-            self.assertEqual(self.post("admin-key-revoke",{"confirm":True}).json(),{"revoked":True})
+            for action in ("admin-key-issue","admin-key-rotate","admin-key-revoke"):
+                self.assertEqual(self.post(action,{"confirm":True}).status_code,400)
+            up.assert_not_awaited()
+            html=self.c.get("/").text
+            self.assertNotIn("admin_key_issue",html)
+            self.assertNotIn("admin_key_rotate",html)
+            self.assertNotIn("admin_key_revoke",html)
+            self.assertIn('id="issue_key"',html)
+            self.assertIn('id="review_submit"',html)
 if __name__=="__main__":unittest.main()
