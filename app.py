@@ -93,6 +93,19 @@ async def account_upstream(method,endpoint,token,params=None):
     except HTTPException: raise
     except Exception: raise HTTPException(502,"Account service unavailable")
 
+async def storage_approve(token,challenge):
+    # The storage server independently validates the Google ID token, never a claimed user ID.
+    try:
+        async with httpx.AsyncClient(follow_redirects=False,trust_env=False,timeout=15) as client:
+            response=await client.post("https://superagent-storage.up.railway.app/api/v1/account/activation",json={"challenge":challenge},headers={"Authorization":"Bearer "+token})
+        if response.status_code!=201:
+            raise HTTPException(response.status_code if response.status_code in (400,401,403,409,429,503) else 502,"Storage activation not accepted")
+        result=response.json()
+        if not isinstance(result,dict) or result.get("approved") is not True: raise ValueError()
+        return {"approved":True}
+    except HTTPException: raise
+    except Exception: raise HTTPException(502,"Storage service unavailable")
+
 @app.post("/portal/account/{action}")
 async def account(action:str,request:Request):
     if not google_client_id(): raise HTTPException(503,"Google sign-in is not configured")
@@ -105,6 +118,9 @@ async def account(action:str,request:Request):
     rate_limit(token)
     data=await read_json(request,4096)
     if not isinstance(data,dict): raise HTTPException(400,"Invalid request")
+    if action=="storage-activation" and set(data)=={"challenge"} and isinstance(data["challenge"],str) and re.fullmatch(r"[a-f0-9]{64}",data["challenge"]):
+        await account_upstream("GET","credentials",token)
+        return await storage_approve(token,data["challenge"])
     if action.startswith("admin-"): return await admin_action(action,token,data)
     if action=="credentials" and not data:
         result=await account_upstream("GET","credentials",token)

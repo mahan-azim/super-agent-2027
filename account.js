@@ -1,6 +1,19 @@
 "use strict";
 const el=id=>document.getElementById(id);
 let googleToken=null, accountBusy=false;
+const storageMatch=/^#storage=([a-f0-9]{64})$/.exec(location.hash);
+const storageChallenge=storageMatch?storageMatch[1]:null;
+if(storageChallenge){el("storage_notice").hidden=false;el("storage_notice").textContent="Sign in with Google to authorize one free phone storage device.";}
+async function approveStorage(){
+ if(!storageChallenge)return;
+ const notice=el("storage_notice");
+ try{
+  const result=await accountRequest("storage-activation",{challenge:storageChallenge});
+  if(result.approved!==true)throw Error("Storage authorization failed.");
+  notice.textContent="Phone storage approved. Return to the Android app to complete registration.";
+  history.replaceState(null,"",location.pathname);
+ }catch(e){notice.textContent="Storage authorization unavailable or this Google account already has its free device. "+e.message;}
+}
 const clearIssued=()=>{el("issued_key").value="";el("issued").hidden=true;};
 function clearAccount(){
  googleToken=null;clearIssued();clearAdmin();el("account_controls").hidden=true;el("account_status").textContent="";
@@ -34,7 +47,7 @@ async function acceptGoogle(response){
  if(!response||typeof response.credential!=="string")return;
  googleToken=response.credential;
  el("account_controls").hidden=false;
- await action(async()=>{await refreshAccount();await refreshAdmin();});
+ await action(async()=>{await refreshAccount();await approveStorage();await refreshAdmin();});
 }
 async function setupGoogle(){
  try{
